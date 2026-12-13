@@ -274,7 +274,28 @@ def exec_func(func, d, dirs = None):
 _functionfmt = """
 {function}(d)
 """
-logformatter = bb.msg.BBLogFormatter("%(levelname)s: %(message)s")
+class JDCRCallerFilter(logging.Filter):
+    """
+    JDCR :: attach the real caller of bb.note()/bb.warn()/logger.info()... as
+    'file:line' so the task log shows where each message came from. Frames
+    from the logging module and bb/__init__.py (the bb.note wrappers) are
+    skipped, so callers don't need to change.
+    """
+    _skip = (os.path.normcase(logging.__file__), os.path.normcase(bb.__file__))
+
+    def filter(self, record):
+        f = sys._getframe(1)
+        while f and os.path.normcase(f.f_code.co_filename) in self._skip:
+            f = f.f_back
+        if f:
+            path = f.f_code.co_filename
+            short = os.path.join(os.path.basename(os.path.dirname(path)), os.path.basename(path))
+            record.jdcr_caller = "%s:%d" % (short, f.f_lineno)
+        else:
+            record.jdcr_caller = "?"
+        return True
+
+logformatter = bb.msg.BBLogFormatter("%(levelname)s: %(message)s [%(jdcr_caller)s]")
 def exec_func_python(func, d, runfile, cwd=None):
     """Execute a python BB 'function'"""
 
@@ -689,6 +710,7 @@ def _exec_task(fn, task, d, quieterr):
     # Ensure Python logging goes to the logfile
     handler = logging.StreamHandler(logfile)
     handler.setFormatter(logformatter)
+    handler.addFilter(JDCRCallerFilter())
     # Always enable full debug output into task logfiles
     handler.setLevel(logging.DEBUG - 2)
     bblogger.addHandler(handler)
